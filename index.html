@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Orbital Oddity</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Orbitron', sans-serif;
+            background-color: #0c0a1a;
+            color: #e0e0e0;
+            overflow: hidden;
+            touch-action: none; /* Prevents scrolling on touch devices */
+        }
+        canvas {
+            background-color: #110f22;
+            background-image: 
+                radial-gradient(circle at 20% 20%, rgba(255,255,255,0.05) 1px, transparent 1px),
+                radial-gradient(circle at 80% 80%, rgba(255,255,255,0.05) 1px, transparent 1px),
+                radial-gradient(circle at 50% 90%, rgba(255,255,255,0.05) 1px, transparent 1px),
+                radial-gradient(circle at 10% 70%, rgba(255,255,255,0.05) 1px, transparent 1px);
+            background-size: 100px 100px;
+            cursor: crosshair;
+            display: block;
+            border-radius: 0.5rem;
+            border: 1px solid #332f54;
+        }
+        .ui-panel {
+            background-color: rgba(12, 10, 26, 0.8);
+            backdrop-filter: blur(5px);
+            border: 1px solid #332f54;
+        }
+        .btn-glow {
+            box-shadow: 0 0 5px #a855f7, 0 0 10px #a855f7, 0 0 15px #a855f7;
+            transition: all 0.3s ease;
+        }
+        .btn-glow:hover {
+            box-shadow: 0 0 10px #c084fc, 0 0 20px #c084fc, 0 0 30px #c084fc;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="text-center mb-4">
+        <h1 class="text-4xl md:text-5xl font-bold text-purple-400 tracking-widest">ORBITAL ODDITY</h1>
+        <p class="text-sm md:text-base text-gray-400">Use gravity to reach the vortex.</p>
+    </div>
+
+    <div class="relative w-full max-w-4xl aspect-video shadow-2xl shadow-purple-900/50">
+        <canvas id="gameCanvas"></canvas>
+        <!-- Modal for messages -->
+        <div id="messageModal" class="absolute inset-0 bg-black bg-opacity-70 flex-col items-center justify-center text-center p-4 rounded-lg hidden">
+            <h2 id="messageTitle" class="text-4xl font-bold text-yellow-400 mb-4"></h2>
+            <p id="messageText" class="text-lg mb-6"></p>
+            <button id="nextLevelButton" class="bg-purple-600 text-white font-bold py-2 px-6 rounded-lg btn-glow">Next Level</button>
+        </div>
+    </div>
+
+    <div class="flex items-center justify-between w-full max-w-4xl mt-4 ui-panel p-3 rounded-lg">
+        <div class="text-lg">
+            Level: <span id="levelDisplay" class="font-bold text-purple-400">1</span> |
+            Shots: <span id="shotsDisplay" class="font-bold text-purple-400">0</span>
+        </div>
+        <button id="resetButton" class="bg-red-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-red-700 transition-colors">Reset Level</button>
+    </div>
+
+    <script>
+        // --- DOM Elements ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const levelDisplay = document.getElementById('levelDisplay');
+        const shotsDisplay = document.getElementById('shotsDisplay');
+        const resetButton = document.getElementById('resetButton');
+        const messageModal = document.getElementById('messageModal');
+        const messageTitle = document.getElementById('messageTitle');
+        const messageText = document.getElementById('messageText');
+        const nextLevelButton = document.getElementById('nextLevelButton');
+
+        // --- Game State & Configuration ---
+        let player, celestialBodies, target, particles;
+        let isDragging = false;
+        let dragStart = { x: 0, y: 0 };
+        let dragEnd = { x: 0, y: 0 };
+        let currentLevel = 0;
+        let shotsTaken = 0;
+        let isLevelComplete = false;
+
+        const G = 0.1; // Gravitational constant
+        const MAX_LAUNCH_POWER = 15;
+        const TRAJECTORY_POINTS = 100;
+
+        // --- Level Definitions ---
+        const levels = [
+            { // 1
+                player: { x: 100, y: 225 },
+                target: { x: 700, y: 225, radius: 20 },
+                celestialBodies: [
+                    { type: 'planet', x: 400, y: 225, radius: 50, mass: 1000 }
+                ]
+            },
+            { // 2
+                player: { x: 100, y: 100 },
+                target: { x: 100, y: 350, radius: 20 },
+                celestialBodies: [
+                    { type: 'planet', x: 450, y: 225, radius: 70, mass: 2500 }
+                ]
+            },
+            { // 3
+                player: { x: 50, y: 225 },
+                target: { x: 750, y: 225, radius: 15 },
+                celestialBodies: [
+                    { type: 'planet', x: 300, y: 125, radius: 40, mass: 1200 },
+                    { type: 'blue_giant', x: 500, y: 325, radius: 30, mass: 2000 }
+                ]
+            },
+            { // 4
+                player: { x: 100, y: 50 },
+                target: { x: 700, y: 400, radius: 15 },
+                celestialBodies: [
+                    { type: 'planet', x: 400, y: 225, radius: 60, mass: 2000 },
+                    { type: 'planet', x: 600, y: 125, radius: 30, mass: 800 },
+                ]
+            },
+            { // 5
+                player: { x: 400, y: 400 },
+                target: { x: 400, y: 50, radius: 25 },
+                celestialBodies: [
+                    { type: 'planet', x: 200, y: 100, radius: 30, mass: 1000 },
+                    { type: 'planet', x: 600, y: 100, radius: 30, mass: 1000 },
+                    { type: 'planet', x: 250, y: 275, radius: 50, mass: 1800 },
+                    { type: 'planet', x: 550, y: 275, radius: 50, mass: 1800 },
+                ]
+            },
+            { // 6 - Red Giant
+                player: { x: 100, y: 225 },
+                target: { x: 700, y: 225, radius: 15 },
+                celestialBodies: [
+                    { type: 'red_giant', x: 400, y: 225, radius: 100, mass: 1500 }
+                ]
+            },
+            { // 7 - Neutron Star
+                player: { x: 50, y: 50 },
+                target: { x: 750, y: 400, radius: 15 },
+                celestialBodies: [
+                    { type: 'neutron_star', x: 400, y: 225, radius: 15, mass: 8000 }
+                ]
+            },
+            { // 8 - Black Hole
+                player: { x: 400, y: 400 },
+                target: { x: 400, y: 50, radius: 20 },
+                celestialBodies: [
+                    { type: 'black_hole', x: 400, y: 225, radius: 40, mass: 12000 }
+                ]
+            }
+        ];
+        
+        // --- Game Object Classes ---
+        class Orb {
+            constructor(x, y, radius, color) {
+                this.x = x; this.y = y;
+                this.radius = radius; this.color = color;
+                this.vx = 0; this.vy = 0;
+                this.trail = [];
+            }
+            update() {
+                if (!isDragging) {
+                    celestialBodies.forEach(body => {
+                        const dx = body.x - this.x;
+                        const dy = body.y - this.y;
+                        const distSq = dx * dx + dy * dy;
+                        if (distSq > 0) {
+                            const dist = Math.sqrt(distSq);
+                            const force = (G * body.mass) / distSq;
+                            this.vx += (force * dx) / dist;
+                            this.vy += (force * dy) / dist;
+                        }
+                    });
+                }
+                this.x += this.vx; this.y += this.vy;
+                this.trail.push({ x: this.x, y: this.y });
+                if (this.trail.length > 50) this.trail.shift();
+            }
+            draw() {
+                ctx.beginPath();
+                if(this.trail.length > 1) {
+                    ctx.moveTo(this.trail[0].x, this.trail[0].y);
+                    for (let i = 1; i < this.trail.length - 2; i++) {
+                        const p1 = this.trail[i];
+                        const p2 = this.trail[i + 1];
+                        ctx.quadraticCurveTo(p1.x, p1.y, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+                    }
+                }
+                ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)'; ctx.stroke();
+                ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color; ctx.shadowColor = this.color;
+                ctx.shadowBlur = 15; ctx.fill(); ctx.shadowBlur = 0;
+            }
+        }
+
+        class CelestialBody {
+            constructor(config) {
+                this.x = config.x; this.y = config.y;
+                this.radius = config.radius; this.mass = config.mass;
+                this.type = config.type;
+                this.angle = Math.random() * Math.PI * 2;
+                this.pulseSize = 0; this.pulseDirection = 1;
+            }
+            update() {
+                this.angle += 0.01;
+                if (this.type === 'neutron_star') {
+                    this.pulseSize += 0.1 * this.pulseDirection;
+                    if (this.pulseSize > 2 || this.pulseSize < -2) this.pulseDirection *= -1;
+                }
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                switch (this.type) {
+                    case 'black_hole':
+                        ctx.rotate(this.angle);
+                        for(let i=0; i<12; i++) {
+                            const grad = ctx.createLinearGradient(-this.radius * 2, 0, this.radius * 2, 0);
+                            grad.addColorStop(0, 'transparent');
+                            grad.addColorStop(0.4, '#fde047');
+                            grad.addColorStop(0.5, '#fb923c');
+                            grad.addColorStop(0.6, '#fde047');
+                            grad.addColorStop(1, 'transparent');
+                            ctx.beginPath();
+                            ctx.arc(0, 0, this.radius * (1.2 + (i%3)*0.2), 0, Math.PI * 1.8);
+                            ctx.strokeStyle = grad;
+                            ctx.lineWidth = Math.random() * 2 + 1;
+                            ctx.stroke();
+                            ctx.rotate(Math.PI/6);
+                        }
+                        ctx.restore();
+                        ctx.beginPath();
+                        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                        ctx.fillStyle = 'black';
+                        ctx.fill();
+                        break;
+                    case 'neutron_star':
+                        const pulseRadius = this.radius + this.pulseSize;
+                        const nGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, pulseRadius);
+                        nGrad.addColorStop(0, 'white');
+                        nGrad.addColorStop(0.5, '#bae6fd');
+                        nGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+                        ctx.beginPath();
+                        ctx.arc(0, 0, pulseRadius, 0, Math.PI * 2);
+                        ctx.fillStyle = nGrad;
+                        ctx.fill();
+                        ctx.shadowColor = 'white'; ctx.shadowBlur = 20;
+                        break;
+                    case 'red_giant':
+                        const rgGrad = ctx.createRadialGradient(-this.radius*0.3, -this.radius*0.3, 0, 0, 0, this.radius);
+                        rgGrad.addColorStop(0, '#fef3c7');
+                        rgGrad.addColorStop(0.7, '#f97316');
+                        rgGrad.addColorStop(1, '#7c2d12');
+                        ctx.beginPath();
+                        ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                        ctx.fillStyle = rgGrad;
+                        ctx.fill();
+                        break;
+                    case 'blue_giant':
+                        const bgGrad = ctx.createRadialGradient(-this.radius*0.3, -this.radius*0.3, 0, 0, 0, this.radius);
+                        bgGrad.addColorStop(0, 'white');
+                        bgGrad.addColorStop(0.7, '#38bdf8');
+                        bgGrad.addColorStop(1, '#075985');
+                        ctx.beginPath();
+                        ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                        ctx.fillStyle = bgGrad;
+                        ctx.fill();
+                        break;
+                    default: // Planet
+                        const pGrad = ctx.createRadialGradient(-this.radius*0.2, -this.radius*0.2, this.radius*0.1, 0, 0, this.radius);
+                        pGrad.addColorStop(0, '#d946ef');
+                        pGrad.addColorStop(0.8, '#8b5cf6');
+                        pGrad.addColorStop(1, '#4c1d95');
+                        ctx.beginPath();
+                        ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                        ctx.fillStyle = pGrad;
+                        ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+
+        class Target {
+            constructor(x, y, radius) {
+                this.x = x; this.y = y;
+                this.radius = radius; this.angle = 0;
+            }
+            update() { this.angle += 0.05; }
+            draw() {
+                ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(this.angle);
+                const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, this.radius);
+                gradient.addColorStop(0, 'rgba(255, 255, 0, 1)');
+                gradient.addColorStop(0.5, 'rgba(251, 191, 36, 0.8)');
+                gradient.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = gradient; ctx.fill();
+                ctx.lineWidth = 2; ctx.strokeStyle = '#facc15'; ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        class Particle {
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.vx = (Math.random() - 0.5) * 4; this.vy = (Math.random() - 0.5) * 4;
+                this.alpha = 1; this.radius = Math.random() * 3 + 1;
+                this.color = `hsl(${Math.random() * 60 + 240}, 100%, 70%)`;
+            }
+            update() { this.x += this.vx; this.y += this.vy; this.alpha -= 0.02; }
+            draw() {
+                ctx.globalAlpha = this.alpha; ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color; ctx.fill();
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        // --- Game Logic Functions ---
+        function setupLevel(levelIndex) {
+            isLevelComplete = false;
+            const levelData = levels[levelIndex];
+            if (!levelData) { showEndGameMessage(); return; }
+            player = new Orb(levelData.player.x, levelData.player.y, 10, '#0ea5e9');
+            celestialBodies = levelData.celestialBodies.map(c => new CelestialBody(c));
+            target = new Target(levelData.target.x, levelData.target.y, levelData.target.radius);
+            particles = []; shotsTaken = 0;
+            updateUI(); messageModal.classList.add('hidden');
+        }
+        
+        function resizeCanvas() {
+            const container = canvas.parentElement;
+            const aspectRatio = 16 / 9;
+            canvas.width = 800; canvas.height = 450;
+            canvas.style.width = `${container.clientWidth}px`;
+            canvas.style.height = `${container.clientWidth / aspectRatio}px`;
+        }
+
+        function getPointerPos(evt) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const clientX = evt.clientX ?? evt.touches[0].clientX;
+            const clientY = evt.clientY ?? evt.touches[0].clientY;
+            return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
+        }
+
+        function handlePointerDown(e) {
+            if (isLevelComplete) return;
+            const pos = getPointerPos(e);
+            const dx = pos.x - player.x; const dy = pos.y - player.y;
+            if (Math.sqrt(dx * dx + dy * dy) < player.radius * 3) {
+                isDragging = true; dragStart = { x: player.x, y: player.y };
+            }
+        }
+
+        function handlePointerMove(e) { if (isDragging) dragEnd = getPointerPos(e); }
+
+        function handlePointerUp() {
+            if (!isDragging) return;
+            isDragging = false;
+            const dx = dragStart.x - dragEnd.x; const dy = dragStart.y - dragEnd.y;
+            let dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist === 0) return;
+            const power = Math.min(dist / 10, MAX_LAUNCH_POWER);
+            player.vx = (dx / dist) * power; player.vy = (dy / dist) * power;
+            shotsTaken++; updateUI();
+        }
+
+        function checkCollisions() {
+            celestialBodies.forEach(body => {
+                const dx = body.x - player.x; const dy = body.y - player.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                const collisionDist = body.type === 'black_hole' ? body.radius : body.radius + player.radius;
+                if (dist < collisionDist) resetPlayer();
+            });
+            const dx = target.x - player.x; const dy = target.y - player.y;
+            if (Math.sqrt(dx * dx + dy * dy) < target.radius + player.radius) levelComplete();
+            if (player.x < 0 || player.x > canvas.width || player.y < 0 || player.y > canvas.height) resetPlayer();
+        }
+
+        function resetPlayer() {
+            const levelData = levels[currentLevel];
+            player.x = levelData.player.x; player.y = levelData.player.y;
+            player.vx = 0; player.vy = 0; player.trail = [];
+        }
+
+        function levelComplete() {
+            if (isLevelComplete) return;
+            isLevelComplete = true; player.vx = 0; player.vy = 0;
+            for (let i = 0; i < 100; i++) particles.push(new Particle(player.x, player.y));
+            messageTitle.textContent = "Success!";
+            messageText.textContent = `You completed Level ${currentLevel + 1} in ${shotsTaken} shots.`;
+            messageModal.classList.remove('hidden'); messageModal.classList.add('flex');
+        }
+        
+        function showEndGameMessage() {
+            messageTitle.textContent = "Congratulations!";
+            messageText.textContent = "You've completed all available levels!";
+            nextLevelButton.textContent = "Play Again";
+            messageModal.classList.remove('hidden'); messageModal.classList.add('flex');
+        }
+
+        function drawTrajectory() {
+            if (!isDragging) return;
+            let simPlayer = { x: player.x, y: player.y, vx: (dragStart.x - dragEnd.x) / 10, vy: (dragStart.y - dragEnd.y) / 10 };
+            const speed = Math.sqrt(simPlayer.vx**2 + simPlayer.vy**2);
+            if (speed > MAX_LAUNCH_POWER) {
+                simPlayer.vx = (simPlayer.vx / speed) * MAX_LAUNCH_POWER;
+                simPlayer.vy = (simPlayer.vy / speed) * MAX_LAUNCH_POWER;
+            }
+            ctx.beginPath(); ctx.moveTo(simPlayer.x, simPlayer.y);
+            ctx.setLineDash([2, 4]); ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)'; ctx.lineWidth = 2;
+            for (let i = 0; i < TRAJECTORY_POINTS; i++) {
+                celestialBodies.forEach(body => {
+                    const dx = body.x - simPlayer.x; const dy = body.y - simPlayer.y;
+                    const distSq = dx * dx + dy * dy;
+                    if (distSq > 0) {
+                       const dist = Math.sqrt(distSq);
+                       const force = (G * body.mass) / distSq;
+                       simPlayer.vx += (force * dx) / dist; simPlayer.vy += (force * dy) / dist;
+                    }
+                });
+                simPlayer.x += simPlayer.vx; simPlayer.y += simPlayer.vy;
+                ctx.lineTo(simPlayer.x, simPlayer.y);
+            }
+            ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        function updateUI() {
+            levelDisplay.textContent = currentLevel + 1;
+            shotsDisplay.textContent = shotsTaken;
+        }
+
+        function gameLoop() {
+            if (!player) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (!isLevelComplete) { player.update(); checkCollisions(); }
+            target.update();
+            celestialBodies.forEach(c => { c.update(); c.draw(); });
+            target.draw(); player.draw(); drawTrajectory();
+            particles.forEach((p, index) => {
+                p.update(); p.draw();
+                if (p.alpha <= 0) particles.splice(index, 1);
+            });
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- Event Listeners ---
+        resetButton.addEventListener('click', () => setupLevel(currentLevel));
+        nextLevelButton.addEventListener('click', () => {
+             if (currentLevel >= levels.length - 1) {
+                currentLevel = 0; nextLevelButton.textContent = "Next Level";
+            } else { currentLevel++; }
+            setupLevel(currentLevel);
+        });
+        
+        canvas.addEventListener('mousedown', handlePointerDown);
+        window.addEventListener('mousemove', handlePointerMove);
+        window.addEventListener('mouseup', handlePointerUp);
+        canvas.addEventListener('touchstart', handlePointerDown, {passive: false});
+        window.addEventListener('touchmove', handlePointerMove, {passive: false});
+        window.addEventListener('touchend', handlePointerUp);
+        window.addEventListener('resize', resizeCanvas);
+
+        // --- Initial Setup ---
+        resizeCanvas();
+        setupLevel(currentLevel);
+        gameLoop();
+    </script>
+</body>
+</html>
